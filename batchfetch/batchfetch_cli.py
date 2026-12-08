@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-import yaml  # type: ignore
+import yaml
 from schema import Optional, Or, Schema, SchemaError
 
 try:
@@ -102,7 +102,7 @@ class BatchFetchCli:
         self.batchfetch_schemas[keyword] = batchfetch_instance.task_schema
         self.batchfetch_classes[keyword] = batchfetch_class
         self.cfg_schema = {
-            Optional("options"): batchfetch_instance.global_options_schema,  # type: ignore
+            Optional("options"): batchfetch_instance.global_options_schema,
             Optional("tasks"): [Or(*list(self.batchfetch_schemas.values()))],
         }
 
@@ -196,13 +196,13 @@ class BatchFetchCli:
         if "tasks" not in data:
             return
 
-        dict_local_dir: dict[str, Any] = {}  # type: ignore
+        dict_local_dir: dict[str, Any] = {}
         for task in data["tasks"]:
             keyword = self._plugin_get(task)
             batchfetch_class = self.batchfetch_classes[keyword]
 
             try:
-                batchfetch_instance = batchfetch_class(  # type: ignore
+                batchfetch_instance = batchfetch_class(
                     data=task,
                     options=self.cfg["options"],
                 )
@@ -303,7 +303,7 @@ class BatchFetchCli:
                 print()
         except KeyboardInterrupt:
             error = True
-            executor_update.shutdown(cancel_futures=True)  # type: ignore
+            executor_update.shutdown(cancel_futures=True)
             raise
         finally:
             executor_update.shutdown(wait=True)
