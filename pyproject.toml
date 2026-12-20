@@ -24,7 +24,7 @@ name = "batchfetch"
 version = "1.4.5"
 description = "Efficiently clone and pull multiple Git repositories."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11, <4"
 license = "GPL-3.0-or-later"
 authors = [
   {name = "James Cherti"},
@@ -40,7 +40,6 @@ classifiers = [
   "Operating System :: POSIX :: Other",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
