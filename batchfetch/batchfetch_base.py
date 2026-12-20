@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import os
 from copy import deepcopy
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from schema import Optional, Or, Schema
 
 from .helpers import run_indent_str
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class BatchFetchError(Exception):

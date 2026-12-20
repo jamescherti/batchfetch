@@ -21,9 +21,11 @@
 from __future__ import annotations
 
 import shlex
-from pathlib import Path
 from subprocess import PIPE, CalledProcessError, Popen, list2cmdline
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def run_simple(cmd: list[str] | str, **kwargs: Any) -> tuple[list[str], list[str]]:

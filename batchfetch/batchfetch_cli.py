@@ -518,7 +518,7 @@ def command_line_interface() -> None:
         file = Path(args.file)
         file_abs = file.absolute()
 
-        args.directory = args.directory if args.directory else file_abs.parent
+        args.directory = args.directory or file_abs.parent
         if args.verbose and args.jobs:
             print(f"[FILE] {file}")
             print(f"[DIR] {args.directory}")

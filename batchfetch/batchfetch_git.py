@@ -667,9 +667,7 @@ class BatchFetchGit(TaskBatchFetch):
             if self.current_branch:
                 try:
                     target_upstream = (
-                        upstream_branch
-                        if upstream_branch
-                        else f"origin/{self.current_branch}"
+                        upstream_branch or f"origin/{self.current_branch}"
                     )
 
                     self.add_output(
