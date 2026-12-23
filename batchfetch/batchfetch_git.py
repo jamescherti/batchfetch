@@ -27,7 +27,7 @@ import shutil
 import subprocess
 import textwrap
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, cast
 
 from schema import Optional, Or
 
@@ -37,7 +37,7 @@ from .helpers import run_simple
 logger = logging.getLogger(__name__)
 
 
-class GitRevisionDoesNotExist(Exception):
+class GitRevisionDoesNotExistError(Exception):
     """The Git revision does not exist."""
 
 
@@ -48,13 +48,13 @@ class GitRemoteError(Exception):
 class BatchFetchGit(TaskBatchFetch):
     """Clone or update a Git repository."""
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, data: dict[str, Any], options: dict[str, Any]) -> None:
         """Initialize the Git batchfetch task."""
         self._git_fetch_origin_done = False
 
         self.branch_commit_ref: str | None = None
 
-        super().__init__(*args, **kwargs)
+        super().__init__(data=data, options=options)
         self.env["GIT_TERMINAL_PROMPT"] = "0"
         self.env["GIT_PAGER"] = ""
         self.main_key = "git"
@@ -70,7 +70,7 @@ class BatchFetchGit(TaskBatchFetch):
                 Optional("git_clone_args"): [str],
                 Optional("git_merge_args"): [str],
                 Optional("git_update"): bool,
-                Optional("git_update_strategy"): Or("merge", "rebase", "reset"),  # type: ignore
+                Optional("git_update_strategy"): Or("merge", "rebase", "reset"),
             }
         )
 
@@ -80,7 +80,7 @@ class BatchFetchGit(TaskBatchFetch):
                 Optional("git_clone_args"): [str],
                 Optional("git_merge_args"): [str],
                 Optional("git_update"): bool,
-                Optional("git_update_strategy"): Or("merge", "rebase", "reset"),  # type: ignore
+                Optional("git_update_strategy"): Or("merge", "rebase", "reset"),
             }
         )
 
@@ -99,7 +99,7 @@ class BatchFetchGit(TaskBatchFetch):
             }
         )
 
-        self.git_local_dir = Path(self["path"])
+        self.git_local_dir = Path(cast("str", self["path"]))
         self.current_branch: str | None = None
         self.current_commit_ref: str | None = None
 
@@ -118,6 +118,14 @@ class BatchFetchGit(TaskBatchFetch):
             path = path.removesuffix(".git")
             self.values["path"] = path
 
+    def _get_update_type(self, *, is_clone: bool) -> str:
+        """Return the operation label for this task's output header."""
+        if self["delete"]:
+            return "DELETE"
+        if is_clone:
+            return "CLONE"
+        return "UPDATE"
+
     def update(self) -> dict[str, Any]:
         """Clone or update a Git repository."""
         super().update()
@@ -127,12 +135,7 @@ class BatchFetchGit(TaskBatchFetch):
             is_clone = True
 
         # Result (string)
-        if self["delete"]:
-            update_type = "DELETE"
-        elif is_clone:
-            update_type = "CLONE"
-        else:
-            update_type = "UPDATE"
+        update_type = self._get_update_type(is_clone=is_clone)
 
         self.add_output(
             f"[GIT {update_type}] {self[self.main_key]}"
@@ -160,7 +163,7 @@ class BatchFetchGit(TaskBatchFetch):
                     if (
                         not is_clone
                         and self["revision"]
-                        and self._matches_revision(self["revision"])
+                        and self._matches_revision(cast("str", self["revision"]))
                     ):
                         self.add_output(self.indent_spaces + "[INFO] Nothing to do.\n")
                         return self.values
@@ -177,37 +180,7 @@ class BatchFetchGit(TaskBatchFetch):
 
                 if self["git_update"] or is_clone:
                     if not self["revision"]:
-                        # Synchronize the local origin/HEAD with the remote
-                        # repository
-                        self._run(
-                            ["git", "remote", "set-head", "origin", "-a"],
-                            cwd=self.git_local_dir,
-                        )
-
-                        # Attempt to read the default branch from local
-                        # origin/HEAD
-                        sym_ref = self._run_get_firstline(
-                            [
-                                "git",
-                                "symbolic-ref",
-                                "--short",
-                                "refs/remotes/origin/HEAD",
-                            ]
-                        ).strip()
-                        if sym_ref.startswith("origin/"):
-                            self.values["revision"] = sym_ref.split("origin/", 1)[1]
-
-                        if not self["revision"]:
-                            raise BatchFetchError(
-                                "Unable to determine the default origin branch"
-                            )
-
-                        self.add_output(
-                            self.indent_spaces
-                            + "[INFO] Default revision resolved to: '"
-                            + self["revision"]
-                            + "'\n"
-                        )
+                        self._resolve_default_revision()
 
                     git_fetch_done = False
                     if not is_clone:
@@ -218,17 +191,17 @@ class BatchFetchGit(TaskBatchFetch):
                     if (
                         self["git_update"]
                         and git_fetch_done
-                        and self._revision_branch_ref(self["revision"])
+                        and self._revision_branch_ref(cast("str", self["revision"]))
                     ):
                         self._update_current_branch_name()
                         self._git_apply_update_strategy()
 
                 self._exec_after(cwd=self.git_local_dir)
         except BatchFetchError as err:
-            self.set_error(True)
+            self.set_error(error=True)
             self.add_output(self.indent_spaces + "[ERROR] " + str(err) + "\n")
         except subprocess.CalledProcessError as err:
-            self.set_error(True)
+            self.set_error(error=True)
             self.add_output(self.indent_spaces + "[ERROR] " + str(err) + "\n")
             self.add_output(
                 self.indent_spaces
@@ -242,9 +215,40 @@ class BatchFetchGit(TaskBatchFetch):
 
         return self.values
 
-    def _run_get_firstline(self, *args: Any, **kwargs: Any) -> str:
+    def _resolve_default_revision(self) -> None:
+        """Resolve the default origin branch and store it as the revision.
+
+        Raises:
+            BatchFetchError: If the default origin branch cannot be
+                determined.
+        """
+        # Synchronize the local origin/HEAD with the remote repository
+        self._run(
+            ["git", "remote", "set-head", "origin", "-a"],
+            cwd=self.git_local_dir,
+        )
+
+        # Attempt to read the default branch from local origin/HEAD
+        sym_ref = self._run_get_firstline(
+            ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]
+        ).strip()
+        if sym_ref.startswith("origin/"):
+            self.values["revision"] = sym_ref.split("origin/", 1)[1]
+
+        revision = cast("str", self["revision"])
+        if not revision:
+            raise BatchFetchError("Unable to determine the default origin branch")
+
+        self.add_output(
+            self.indent_spaces
+            + "[INFO] Default revision resolved to: '"
+            + revision
+            + "'\n"
+        )
+
+    def _run_get_firstline(self, cmd: list[str] | str) -> str:
         """Run a command and return the first line of standard output."""
-        stdout, _ = self._run(*args, **kwargs)
+        stdout, _ = self._run(cmd=cmd)
         try:
             return stdout[0]
         except IndexError:
@@ -292,7 +296,6 @@ class BatchFetchGit(TaskBatchFetch):
         cmd: list[str] | str,
         cwd: Path | str | None = None,
         env: dict[str, str] | None = None,
-        **kwargs: Any,
     ) -> tuple[list[str], list[str]]:
         """Execute a command and return stdout and stderr.
 
@@ -302,14 +305,13 @@ class BatchFetchGit(TaskBatchFetch):
         :param cmd: Command to be executed. Can be a list or a string.
         :param cwd: Current working directory.
         :param env: Environment variables.
-        :param kwargs: Additional keyword arguments for Popen.
         :return: Tuple containing two lists: stdout lines and stderr lines.
         """
         if cwd is None:
             cwd = self.git_local_dir
         if env is None:
             env = self.env
-        return run_simple(cmd=cmd, env=env, cwd=cwd, **kwargs)
+        return run_simple(cmd=cmd, cwd=cwd, env=env)
 
     def _get_upstream_branch(self) -> str:
         """Return the upstream tracking branch for the current branch."""
@@ -365,14 +367,14 @@ class BatchFetchGit(TaskBatchFetch):
             self.current_branch = None
 
         if self.current_branch and self["revision"]:
-            with contextlib.suppress(GitRevisionDoesNotExist):
+            with contextlib.suppress(GitRevisionDoesNotExistError):
                 # If the tag is annotated, it points to a tag object, not
                 # directly to a commit. You need to resolve it to the
                 # commit it points to. Using `git rev-parse
                 # <tagname>^{commit}` allows getting the right revision.
-                commit_ref = self._git_rev_parse_verify(self["revision"] + "^{commit}")[
-                    0
-                ]
+                commit_ref = self._git_rev_parse_verify(
+                    cast("str", self["revision"]) + "^{commit}"
+                )[0]
                 self.branch_commit_ref = commit_ref.strip()
 
     def _repo_delete(self) -> None:
@@ -385,28 +387,28 @@ class BatchFetchGit(TaskBatchFetch):
                 + f"# Cannot be deleted because '{self.git_local_dir}' is "
                 "not a Git repository\n"
             )
-            self.set_error(True)
+            self.set_error(error=True)
         else:
             shutil.rmtree(str(self.git_local_dir))
             self.add_output(
                 self.indent_spaces + f"[INFO] Deleted: '{self.git_local_dir}'"
             )
-            self.set_changed(True)
+            self.set_changed(changed=True)
 
     def _repo_clone(self) -> None:
         """Execute git clone for the task repository."""
-        git_clone_args = self["git_clone_args"]
+        git_clone_args = cast("list[str]", self["git_clone_args"])
         # git_clone_args += ["--recurse-submodules"]
 
         cmd = [
             "git",
             "clone",
             *git_clone_args,
-            self[self.main_key],
+            cast("str", self[self.main_key]),
             str(self.git_local_dir),
         ]
         self._run(cmd, cwd=".")
-        self.set_changed(True)
+        self.set_changed(changed=True)
 
     def _repo_fetch(self) -> bool:
         """Fetch the remote repository and determine if an update is needed."""
@@ -415,7 +417,7 @@ class BatchFetchGit(TaskBatchFetch):
 
         try:
             # Check if the revision such as
-            _, _ = self._run(["git", "cat-file", "-e", self["revision"]])
+            _, _ = self._run(["git", "cat-file", "-e", cast("str", self["revision"])])
         except subprocess.CalledProcessError as err:
             logger.debug("Ignoring subprocess error checking cat-file: %s", err)
             do_git_fetch = True
@@ -502,12 +504,19 @@ class BatchFetchGit(TaskBatchFetch):
             elif strategy == "reset":
                 self._run(["git", "reset", "--hard", upstream_branch])
             else:
-                self._run(["git", "merge", *self["git_merge_args"], upstream_branch])
+                self._run(
+                    [
+                        "git",
+                        "merge",
+                        *cast("list[str]", self["git_merge_args"]),
+                        upstream_branch,
+                    ]
+                )
 
             git_ref_after_update = self._git_ref(cwd=self.git_local_dir)
             if commit_ref_head != git_ref_after_update:
                 git_updated = True
-                self.set_changed(True)
+                self.set_changed(changed=True)
                 stdout, _ = self._run(
                     [
                         "git",
@@ -577,7 +586,7 @@ class BatchFetchGit(TaskBatchFetch):
             except subprocess.CalledProcessError as err:
                 if err.returncode != 1:
                     raise
-                raise GitRevisionDoesNotExist(
+                raise GitRevisionDoesNotExistError(
                     f"The ref '{ref}' does not exist."
                 ) from err
         stdout: list[str] = []
@@ -592,14 +601,16 @@ class BatchFetchGit(TaskBatchFetch):
             error = True
 
         if error:
-            raise GitRevisionDoesNotExist(f"The revision '{revision}' does not exist.")
+            raise GitRevisionDoesNotExistError(
+                f"The revision '{revision}' does not exist."
+            )
 
         return stdout
 
     def _repo_fix_branch(self) -> bool:
         """Check out the correct revision branch if current branch differs."""
         # A fresh clone may already be at the requested commit.
-        revision = self["revision"]
+        revision = cast("str", self["revision"])
         if not revision or self._matches_revision(revision):
             return False
 
@@ -615,14 +626,14 @@ class BatchFetchGit(TaskBatchFetch):
             # Check if the commit ref exists
             try:
                 commit = self._git_rev_parse_verify(f"{revision}^{{commit}}")[0]
-            except GitRevisionDoesNotExist as err:
+            except GitRevisionDoesNotExistError as err:
                 raise BatchFetchError(
                     f"The revision '{revision}' does not exist."
                 ) from err
             self._run(["git", "checkout", "--detach", commit])
 
         self.add_output(self.indent_spaces + f"[INFO] Branch changed to {revision}\n")
-        self.set_changed(True)
+        self.set_changed(changed=True)
 
         # Read branch again
         self._update_current_branch_name()
@@ -638,7 +649,7 @@ class BatchFetchGit(TaskBatchFetch):
 
     def _repo_fix_remote_origin(self) -> None:
         """Ensure remote origin URL matches configuration and upstream sets."""
-        correct_origin_url = self[self.main_key]
+        correct_origin_url = cast("str", self[self.main_key])
         update_remote_origin = False
 
         try:
@@ -659,16 +670,14 @@ class BatchFetchGit(TaskBatchFetch):
             # Update remote
             try:
                 self._git_set_remote_url(correct_origin_url)
-                self.set_changed(True)
+                self.set_changed(changed=True)
             except GitRemoteError as err:
                 raise BatchFetchError(str(err)) from err
 
             # Get the current branch
             if self.current_branch:
                 try:
-                    target_upstream = (
-                        upstream_branch or f"origin/{self.current_branch}"
-                    )
+                    target_upstream = upstream_branch or f"origin/{self.current_branch}"
 
                     self.add_output(
                         self.indent_spaces + "[INFO] Git fetch origin reason: "
@@ -686,7 +695,7 @@ class BatchFetchGit(TaskBatchFetch):
 
     def _repo_fix_remotes(self) -> None:
         """Configure additional Git remotes defined in the task."""
-        remotes: dict[str, str] = self["remote"]
+        remotes = cast("dict[str, str]", self["remote"])
         if not remotes:
             return
 
@@ -702,13 +711,13 @@ class BatchFetchGit(TaskBatchFetch):
             if update_remote:
                 try:
                     self._git_set_remote_url(url=correct_url, remote_name=remote_name)
-                    self.set_changed(True)
+                    self.set_changed(changed=True)
                     self.add_output(
                         self.indent_spaces + f"[INFO] Remote '{remote_name}' "
                         f"set to {correct_url}\n"
                     )
                 except GitRemoteError as err:
-                    self.set_error(True)
+                    self.set_error(error=True)
                     self.add_output(
                         self.indent_spaces + "[ERROR] Failed to set "
                         f"remote '{remote_name}': {err}\n"
@@ -760,6 +769,6 @@ class BatchFetchGit(TaskBatchFetch):
         # branch is a commit revision instead of a tag
         try:
             target = self._git_rev_parse_verify(f"{revision}^{{commit}}")[0]
-        except GitRevisionDoesNotExist:
+        except GitRevisionDoesNotExistError:
             return False
         return self._git_ref() == target

@@ -36,7 +36,7 @@ class BatchFetchError(Exception):
     """Exception raised by batchfetch functions."""
 
 
-class DataAlreadyInitialized(Exception):
+class DataAlreadyInitializedError(Exception):
     """Data already initialized."""
 
 
@@ -61,7 +61,7 @@ class TaskBase:
     def _initialize_data(self) -> None:
         """Initialize the options and data values for the task."""
         if self._values_initialized:
-            raise DataAlreadyInitialized
+            raise DataAlreadyInitializedError
 
         # Options
         self.options = {}
@@ -89,7 +89,7 @@ class TaskBase:
         """Validate the schema of the task data and options."""
         self._initialize_data()
 
-    def __getitem__(self, key: str) -> Any:
+    def __getitem__(self, key: str) -> object:
         """Retrieve an item from the task values or options."""
         self._initialize_data()
 
@@ -145,15 +145,17 @@ class TaskBatchFetch(TaskBase):
         """Safely initialize data for the batchfetch task."""
         try:
             super()._initialize_data()
-        except DataAlreadyInitialized:
+        except DataAlreadyInitializedError:
             return
 
         # Mark values as initialized
         self._values_initialized = True
 
-    def _local_task_exec(self, *args: Any, **kwargs: Any) -> None:
+    def _local_task_exec(
+        self, cmd: list[str] | str, cwd: Path | str | None = None
+    ) -> None:
         """Execute a local task command and capture its output."""
-        stdout = run_indent_str(*args, env=self.env, spaces=self.indent, **kwargs)
+        stdout = run_indent_str(cmd=cmd, spaces=self.indent, cwd=cwd, env=self.env)
         if not stdout.endswith("\n"):
             stdout += "\n"
         self.add_output(stdout)
@@ -195,7 +197,7 @@ class TaskBatchFetch(TaskBase):
         self._initialize_data()
         return bool(self.values["result"]["changed"])
 
-    def set_changed(self, changed: bool) -> None:
+    def set_changed(self, *, changed: bool) -> None:
         """Set the changed status of the task."""
         self._initialize_data()
         self.values["result"]["changed"] = changed
@@ -212,7 +214,7 @@ class TaskBatchFetch(TaskBase):
         self._initialize_data()
         return bool(self.values["result"]["error"])
 
-    def set_error(self, error: bool) -> None:
+    def set_error(self, *, error: bool) -> None:
         """Set the error status of the task."""
         self._initialize_data()
         self.values["result"]["error"] = error

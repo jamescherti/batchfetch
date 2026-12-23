@@ -27,15 +27,15 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import yaml
 from schema import Optional, Or, Schema, SchemaError
 
 try:
     import colorama
-    from colorama import Fore
 
+    Fore: Any = colorama.Fore
     HAS_COLORAMA = True
 except ImportError:
     HAS_COLORAMA = False
@@ -46,7 +46,7 @@ except ImportError:
         GREEN = ""
         RESET = ""
 
-    Fore = _ForeMock()  # type: ignore
+    Fore = _ForeMock()
 
 try:
     from setproctitle import setproctitle
@@ -55,7 +55,7 @@ try:
 except ImportError:
     HAS_SETPROCTITLE = False
 
-from .batchfetch_base import BatchFetchError
+from .batchfetch_base import BatchFetchError, TaskBase
 from .batchfetch_git import BatchFetchGit
 from .helpers import collect_parent_dirs
 
@@ -67,10 +67,11 @@ class BatchFetchCli:
     def __init__(
         self,
         max_workers: int,
-        verbose: bool,
-        check_untracked: bool,
         targets: list[str],
         cwd: Path | str,
+        *,
+        verbose: bool,
+        check_untracked: bool,
     ) -> None:
         """Initialize the batchfetch command-line interface."""
         try:
@@ -90,11 +91,11 @@ class BatchFetchCli:
 
         # Plugin
         self.batchfetch_schemas: dict[Any, Any] = {}
-        self.batchfetch_classes: dict[str, Any] = {}
+        self.batchfetch_classes: dict[str, type[TaskBase]] = {}
         self.cfg_schema: dict[Any, Any] = {}
         self._plugin_add("git", BatchFetchGit)
 
-    def _plugin_add(self, keyword: str, batchfetch_class: Any) -> None:
+    def _plugin_add(self, keyword: str, batchfetch_class: type[TaskBase]) -> None:
         """Register a plugin class and its schema."""
         batchfetch_instance = batchfetch_class(data={}, options={})
         batchfetch_instance.validate_schema()
@@ -211,8 +212,8 @@ class BatchFetchCli:
                 print(f"Schema error: {err}.", file=sys.stderr)
                 sys.exit(1)
 
-            dest_path = Path(batchfetch_instance["path"]).absolute()
-            dest_path2 = Path(batchfetch_instance["path"]).resolve()
+            dest_path = Path(cast("str", batchfetch_instance["path"])).absolute()
+            dest_path2 = Path(cast("str", batchfetch_instance["path"])).resolve()
             if str(dest_path) in dict_local_dir or str(dest_path2) in dict_local_dir:
                 err_str = (
                     "More than one task have the " + f"destination path: {dest_path2}"
@@ -242,20 +243,7 @@ class BatchFetchCli:
 
             # Check targets
             if self.targets:
-                targets_executed = set()
-                for task in all_tasks:
-                    full_path = Path(task["path"]).absolute()
-                    if full_path not in self.targets:
-                        continue
-
-                    targets_executed.add(full_path)
-
-                targets_not_found = self.targets - targets_executed
-                if targets_not_found:
-                    err_str = "Target(s) not found: "
-                    err_str += ", ".join([str(item) for item in targets_not_found])
-                    print(f"Error: {err_str}", file=sys.stderr)
-                    sys.exit(1)
+                self._check_targets(all_tasks)
 
             for task in all_tasks:
                 full_path = Path(task["path"]).absolute()
@@ -282,25 +270,7 @@ class BatchFetchCli:
                 else:
                     num_success += 1
 
-                if (
-                    not self.verbose
-                    and not data["result"]["error"]
-                    and not data["result"]["changed"]
-                ):
-                    continue
-
-                if data["result"]["error"]:
-                    print(Fore.RED, end="")
-                elif data["result"]["changed"]:
-                    print(Fore.YELLOW, end="")
-                else:
-                    print(Fore.GREEN, end="")
-
-                if data["result"]["output"]:
-                    print(data["result"]["output"].rstrip("\n"))
-
-                print(Fore.RESET, end="")
-                print()
+                self._print_task_result(data)
         except KeyboardInterrupt:
             error = True
             executor_update.shutdown(cancel_futures=True)
@@ -327,6 +297,45 @@ class BatchFetchCli:
             print("Success.")
 
         return True
+
+    def _check_targets(self, all_tasks: list[Any]) -> None:
+        """Abort with an error if a target matches no configured task."""
+        targets_executed = set()
+        for task in all_tasks:
+            full_path = Path(task["path"]).absolute()
+            if full_path not in self.targets:
+                continue
+
+            targets_executed.add(full_path)
+
+        targets_not_found = self.targets - targets_executed
+        if targets_not_found:
+            err_str = "Target(s) not found: "
+            err_str += ", ".join([str(item) for item in targets_not_found])
+            print(f"Error: {err_str}", file=sys.stderr)
+            sys.exit(1)
+
+    def _print_task_result(self, data: dict[str, Any]) -> None:
+        """Print a task result, colored by its status."""
+        if (
+            not self.verbose
+            and not data["result"]["error"]
+            and not data["result"]["changed"]
+        ):
+            return
+
+        if data["result"]["error"]:
+            print(Fore.RED, end="")
+        elif data["result"]["changed"]:
+            print(Fore.YELLOW, end="")
+        else:
+            print(Fore.GREEN, end="")
+
+        if data["result"]["output"]:
+            print(data["result"]["output"].rstrip("\n"))
+
+        print(Fore.RESET, end="")
+        print()
 
     def _find_untracked_paths(self) -> None:
         """Find the files that are untracked and should be deleted."""

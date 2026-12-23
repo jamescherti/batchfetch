@@ -22,25 +22,32 @@ from __future__ import annotations
 
 import shlex
 from subprocess import PIPE, CalledProcessError, Popen, list2cmdline
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-def run_simple(cmd: list[str] | str, **kwargs: Any) -> tuple[list[str], list[str]]:
+def run_simple(
+    cmd: list[str] | str,
+    cwd: Path | str | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[list[str], list[str]]:
     """Execute a command and return stdout and stderr.
 
     Executes a command and returns stdout and stderr as separate lists of
     strings.
 
     :param cmd: Command to be executed. Can be a list or a string.
-    :param kwargs: Additional keyword arguments for Popen.
+    :param cwd: Current working directory for the command.
+    :param env: Environment variables for the command.
     :return: Tuple containing two lists: stdout lines and stderr lines.
     """
     full_cmd = shlex.split(cmd) if isinstance(cmd, str) else cmd
 
-    with Popen(full_cmd, stdout=PIPE, stderr=PIPE, text=True, **kwargs) as process:
+    with Popen(
+        full_cmd, stdout=PIPE, stderr=PIPE, text=True, cwd=cwd, env=env
+    ) as process:
         stdout, stderr = process.communicate()
 
     stdout_lines = stdout.splitlines()
@@ -54,7 +61,12 @@ def run_simple(cmd: list[str] | str, **kwargs: Any) -> tuple[list[str], list[str
     return (stdout_lines, stderr_lines)
 
 
-def run_indent_str(cmd: list[str] | str, **kwargs: Any) -> str:
+def run_indent_str(
+    cmd: list[str] | str,
+    spaces: int = 4,
+    cwd: Path | str | None = None,
+    env: dict[str, str] | None = None,
+) -> str:
     """Execute a command and return its stdout output as a single string.
 
     Executes a command and returns its stdout output as a single string with
@@ -62,11 +74,13 @@ def run_indent_str(cmd: list[str] | str, **kwargs: Any) -> str:
 
     :param cmd: Command to be executed. Can be a list of strings or a single
     string.
-    :param kwargs: Additional keyword arguments for the execution function.
+    :param spaces: Number of spaces to use for indentation.
+    :param cwd: Current working directory for the command.
+    :param env: Environment variables for the command.
     :return: A string containing the stdout of the executed command, with each
     line separated by a newline character.
     """
-    stdout, _ = run_indent(cmd=cmd, **kwargs)
+    stdout, _ = run_indent(cmd=cmd, spaces=spaces, cwd=cwd, env=env)
     return "\n".join(stdout) + "\n"
 
 
@@ -82,7 +96,10 @@ def indent_raw_output(raw_output: list[str], spaces: int = 4) -> list[str]:
 
 
 def run_indent(
-    cmd: list[str] | str, spaces: int = 4, **kwargs: Any
+    cmd: list[str] | str,
+    spaces: int = 4,
+    cwd: Path | str | None = None,
+    env: dict[str, str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Execute a command and return its stdout and stderr output indented.
 
@@ -91,11 +108,12 @@ def run_indent(
     :param cmd: Command to be executed, either as a list of strings or a single
     string.
     :param spaces: Number of spaces to use for indentation.
-    :param kwargs: Additional keyword arguments for `run_simple`.
+    :param cwd: Current working directory for the command.
+    :param env: Environment variables for the command.
     :return: A tuple containing two lists: indented stdout and stderr lines.
     """
     cmd = shlex.split(cmd) if isinstance(cmd, str) else cmd
-    stdout, stderr = run_simple(cmd=cmd, **kwargs)
+    stdout, stderr = run_simple(cmd=cmd, cwd=cwd, env=env)
     stdout = indent_raw_output(
         [f"[RUN] {list2cmdline(cmd)}"], spaces
     ) + indent_raw_output(stdout, spaces + spaces)
