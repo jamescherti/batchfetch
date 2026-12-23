@@ -36,6 +36,10 @@ from .helpers import run_simple
 
 logger = logging.getLogger(__name__)
 
+# Typed as list[Any] because the schema library's Or() accepts literal
+# values at runtime, but its inline annotations only allow callables.
+GIT_UPDATE_STRATEGIES: list[Any] = ["merge", "rebase", "reset"]
+
 
 class GitRevisionDoesNotExistError(Exception):
     """The Git revision does not exist."""
@@ -70,7 +74,7 @@ class BatchFetchGit(TaskBatchFetch):
                 Optional("git_clone_args"): [str],
                 Optional("git_merge_args"): [str],
                 Optional("git_update"): bool,
-                Optional("git_update_strategy"): Or("merge", "rebase", "reset"),
+                Optional("git_update_strategy"): Or(*GIT_UPDATE_STRATEGIES),
             }
         )
 
@@ -80,7 +84,7 @@ class BatchFetchGit(TaskBatchFetch):
                 Optional("git_clone_args"): [str],
                 Optional("git_merge_args"): [str],
                 Optional("git_update"): bool,
-                Optional("git_update_strategy"): Or("merge", "rebase", "reset"),
+                Optional("git_update_strategy"): Or(*GIT_UPDATE_STRATEGIES),
             }
         )
 
